@@ -1,0 +1,209 @@
+CHL: 
+
+DAPC: AR PC
+DLPC: LAL PC
+DLPE: LAL PE
+DLPG: LAL PGR
+
+DMPC: MY PC
+DMPE: MY PE
+DMPG: MY PGR
+
+DOPC: OL PC
+DOPE: OL PE
+DOPG: OL PGR
+DOPS: OL PS
+
+DPPC: PA PC
+DPPE: PA PE
+DPPG: PA PGR
+
+DSPC: PC ST
+DSPE: PE ST
+DSPG: PGR ST
+
+POPA: OL PA PH-
+POPC: OL PA PC
+POPE: OL PA PE
+POPG: OL PA PGR
+POPS: OL PA PS
+
+PSM: PA SA SPM
+SDPC: DHA PC ST
+SSM: SA SPM ST
+
+DOPA: OL PH-
+DPPA: PA PH-
+DSPA: ST PH-
+
+
+
+###### CHOLESTEROL ######
+
+DIHEDRALS = {
+    "phi_OH": ("HO1", "O1",  "C3",  "C4"),
+    "phi_D1": ("C13", "C14", "C15", "C16"),
+    "phi_D2": ("C14", "C15", "C16", "C17"),
+    "chi1":   ("C16", "C17", "C20", "C22"),
+    "chi2":   ("C17", "C20", "C22", "C23"),
+    "chi3":   ("C20", "C22", "C23", "C24"),
+    "chi4":   ("C22", "C23", "C24", "C25"),
+    "chi5":   ("C23", "C24", "C25", "C26"),
+}
+
+gauche+ (g+)  :   0° – 120°
+trans   (t)   : 120° – 240°   (or ±180°)
+gauche- (g-)  : 240° – 360°
+
+Pass 2 — rank by circular variance
+Circular variance (CV) is the right metric for angles — it handles the 0°/360° wrap. A dihedral with CV near 1.0 is fully random, near 0.0 is locked.
+pythonfrom scipy.stats import circvar
+
+def circular_variance(angles_deg):
+    rad = np.deg2rad(angles_deg)
+    return circvar(rad)  # 0 = rigid, ~2 = fully mobile
+
+scores = {name: circular_variance(series) for name, series in data.items()}
+relevant = {k: v for k, v in scores.items() if v > threshold}
+Practical thresholds:
+
+CV > 0.3 → clearly mobile, always include
+0.1–0.3 → conditional (include if doing MSM or contact analysis)
+< 0.1 → rigid, safe to drop
+
+What to expect for cholesterol:
+
+phi_OH — very high CV, fast rotator
+chi1–chi5 — progressively higher CV toward the tail; chi4/chi5 are the most mobile
+phi_D1, phi_D2 — low CV unless in a soft membrane at high temperature; often droppable
+
+###### CHOLESTEROL ######
+
+
+###### DAPC ######
+
+# ---- PC headgroup (current) -----------------------------------------
+(("N31", "C32", "C31", "O32"),  DihedralType.LIPID_PC_ALPHA),    # ✓
+(("C32", "C31", "O32", "P31"),  DihedralType.LIPID_PC_BETA),     # ✓
+(("C31", "O32", "P31", "O31"),  DihedralType.LIPID_PC_GAMMA),    # ✓
+(("O32", "P31", "O31", "C3"),   DihedralType.LIPID_PC_DELTA),    # ✓
+(("P31", "O31", "C3",  "C2"),   DihedralType.LIPID_PC_EPSILON),  # ✓
+(("O31", "C3",  "C2",  "O21"),  DihedralType.LIPID_PC_ZETA),     # ✓
+(("C2",  "C1",  "O11", "C11"),  DihedralType.LIPID_PC_SN1),      # ✓
+(("C3",  "C2",  "O21", "C21"),  DihedralType.LIPID_PC_SN2),      # ✓
+
+(("O11", "C1",  "C2",  "C3"),   DihedralType.LIPID_PC_TAU1), # tau1: glycerol C1-C2 backbone torsion
+
+# ester planarity / acyl orientation (sn-1)
+# C2-C1-O11 is already in SN1; the OTHER side of O11-C11:
+(("C1",  "O11", "C11", "O12"),  DihedralType.LIPID_PC_ESTER_SN1),
+
+# ester planarity (sn-2)
+(("C2",  "O21", "C21", "O22"),  DihedralType.LIPID_PC_ESTER_SN2),
+
+# ester planarity are near rigid
+
+###### DAPC ######
+
+
+
+
+1. Acyl chains (hydrophobic tails)
+
+These are the Lipid21 chain libraries:
+
+Saturated chains
+LAL → C12:0 (lauroyl)
+MY → C14:0 (myristoyl)
+PA → C16:0 (palmitoyl)
+ST → C18:0 (stearoyl)
+Unsaturated chains
+OL → C18:1 (oleoyl)
+AR → C20:4 (arachidonoyl)
+Polyunsaturated long chain
+DHA → C22:6 (docosahexaenoyl)
+
+2. Headgroups (glycerophospholipid polar groups)
+These are the explicit Lipid21 headgroup libraries:
+
+Phosphatidylcholine family
+PC
+Phosphatidylethanolamine family
+PE
+Phosphatidylserine family
+PS
+Phosphatidylglycerol family
+PG
+PGR (stereochemical variant used in some mappings)
+Phosphatidic acid family
+PA
+PH- (deprotonated/protonation-state variant used in some builds)
+
+3. Sphingolipid headgroups / backbones
+These are partially “hybrid” components in Lipid21:
+
+SPM → sphingomyelin headgroup
+SA → sphingosine backbone (not a headgroup, but required scaffold)
+
+
+
+
+
+
+
+
+following sundaralingam convention, i define the following dihedral angles for glycerol and then the acyl chains (lipid21):
+alpha1: C2-C3-O31-P31
+alpha2: C3-O31-P31-O32
+alpha3: O31-P31-O32-C31
+alpha4: P31-O32-C31-C32
+alpha5: O32-C31-C32-C33 or O32-C31-C32-N31	
+alpha6: C31-C32-C33-O36
+
+theta1: O31-C3-C2-N11 or O11-C1-C2-O21
+theta2: O31-C3-C2-C1 or O11-C1-C2-C3
+theta3: C3-C2-C1-O1 or C1-C2-C3-O31
+theta4: N11-C2-C1-O1 or O21-C2-C3-O31
+
+sn1 (planarity, marked as rigid): C1-O11-C11-O12
+sn2 (planarity, marked as rigid): C2-O21-C21-O22
+amide (planarity, marked as rigid): C2-N11-C11-O12
+
+beta: C3-C2-N11-C11 or C2-C1-O11-C11
+gamma: C3-C2-C1-C12 or C3-C2-O21-C21
+
+D_ALKANE or D_ALKENE (check atom type: cB-cB is rigid in lipid21):
+D1: O11-C11-C12-C13 or O21-C21-C12-C13 or N11-C11-C12-C13
+D2: C11-C12-C13-C14 or C21-C12-C13-C14 or C2-C1-C12-C13
+D3: C12-C13-C14-C15
+D4: C13-C14-C15-C16
+D5: C14-C15-C16-C17
+D6: C15-C16-C17-C18
+D7: C16-C17-C18-C19
+D8: C17-C18-C19-C110
+D9: C18-C19-C110-C111
+D10: C19-C110-C111-C112
+D11: C110-C111-C112-C113
+D12: C111-C112-C113-C114
+D13: C112-C113-C114-C115
+D14: C113-C114-C115-C116
+D15: C114-C115-C116-C117
+D16: C115-C116-C117-C118
+D17: C116-C117-C118-C119
+D18: C117-C118-C119-C120
+D19: C118-C119-C120-C121
+D20: C119-C120-C121-C122
+D[number] is here just for you to understand. it doesn't exist in the convention. only D_ALKANE or D_ALKENE
+
+cholesterol (i think the only viable way that won't coolide with acyl chains is to check residue name ie CHL):
+omega1: C13-C17-C20-C22
+omega2: C17-C20-C22-C23
+omega3: C20-C22-C23-C24
+omega4: C22-C23-C24-C25
+
+this should work for lipid21:
+- head groups: PC, PE, PS, PG, PGR, PA, PH, SPM
+- acyl tails: LAL, MY, PA, ST, OL, AR, DHA, SA
+- cholesterol
+
+discuss and improve (where applicable) these conventions. make sure there are no collisions ie one sequence of atom names (forward or reverse direction) must map exactly to one dihedral type

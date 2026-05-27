@@ -1,0 +1,12 @@
+[submodule "openmm"]
+	path = openmm
+	url = https://github.com/openmm/openmm/
+	branch = master
+[submodule "pcg-cpp"]
+	path = pcg-cpp
+	url = https://github.com/imneme/pcg-cpp
+	branch = master
+[submodule "pybind11"]
+	path = pybind11
+	url = https://github.com/pybind/pybind11
+	branch = master

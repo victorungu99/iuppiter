@@ -1,0 +1,67 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Python: Current File",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${file}",
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}/python/iuppiter",
+            },
+            "args": [
+                "1APQ",
+                "${workspaceFolder}/examples/1APQ.prmtop",
+                "${workspaceFolder}/examples/1APQ.rst7",
+                "6000",
+                "0",
+                "100",
+                "1",
+            ],
+            "cwd": "${workspaceFolder}",
+        },
+        {
+            "name": "Python: run.py",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/python/iuppiter/run.py",
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}/python/iuppiter",
+            },
+            "args": [
+                "1APQ",
+                "${workspaceFolder}/examples/1APQ.prmtop",
+                "${workspaceFolder}/examples/1APQ.rst7",
+                "6000",
+                "0",
+                "100",
+                "1",
+            ],
+            "cwd": "${workspaceFolder}",
+        },
+        {
+            "name": "Python C++ Debug with CodeLLDB",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${command:python.interpreterPath}",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}/python/iuppiter",
+            },
+            "args": [
+                "${workspaceFolder}/python/iuppiter/run.py",
+                "1APQ",
+                "${workspaceFolder}/examples/1APQ.prmtop",
+                "${workspaceFolder}/examples/1APQ.rst7",
+                "6000",
+                "0",
+                "100",
+                "1"
+            ],
+            "cwd": "${workspaceFolder}",
+        },
+    ]
+}
