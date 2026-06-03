@@ -267,6 +267,8 @@ struct RigidBodySystem {
     // NOTE: Same allocation caveat as enforce_constraints.
     auto enforce_velocity_constraints(int32_t max_iter = SHAKE_MAX_ITER, double tol = SHAKE_TOL) -> int32_t;
 
+    void compute_atom_forces_openmm();
+
     // ---- scatter_atom_forces -------------------------------------------------
     //
     // Reduces per-atom forces (Ground frame) into per-body spatial forces.

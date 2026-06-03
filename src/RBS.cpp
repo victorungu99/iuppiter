@@ -10,6 +10,7 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "OpenMMContext.hpp"
 #include "RBSMath.hpp"
 
 namespace rbs {
@@ -248,12 +249,16 @@ auto RigidBodySystem::enforce_constraints(int32_t max_iter, double tol) -> int32
         return 0;
     }
 
+    // Diagonal joint-space mass metric (subtree mass per body, amu) — the same
+    // proxy sample_velocities() uses. Immutable across iterations, so hoist it
+    // out of the loop. See the note below on the inertia-vs-mass caveat.
+    const std::vector<double> M_eff = compute_M_diagonal();
+
     SparseJac Ji;
     SparseJac Jj;
 
 #if !NDEBUG
-    int32_t n_degenerate = 0;
-    int32_t n_clamped = 0;
+    int32_t n_regularized = 0;
 #endif
 
     for (int32_t it = 0; it < max_iter; ++it) {
@@ -308,68 +313,55 @@ auto RigidBodySystem::enforce_constraints(int32_t max_iter, double tol) -> int32
                 }
             }
 
-            double G_sq = 0.0;
+            // Effective inverse mass along the constraint:
+            //   D = G M^-1 G^T = sum_b g_b^2 / M_b      (units: nm^2 / amu)
+            // This is the physically correct SHAKE denominator. The previous
+            // code used sum_b g_b^2, i.e. the unit metric M = I.
+            double D = 0.0;
             for (const auto& ge : G) {
-                G_sq += ge.g * ge.g;
+                const double Mb = M_eff[static_cast<std::size_t>(ge.body)];
+                if (Mb > 0.0) {
+                    D += (ge.g * ge.g) / Mb;
+                }
             }
 
-            if (G_sq < SHAKE_DEGEN_TOL) {
+            // Damped-least-squares (Tikhonov) multiplier:
+            //   lambda = -viol * D / (D^2 + eps^2)
+            // As D -> 0 (planar-ring loop-closure singularity) lambda -> 0, so
+            // the correction rolls off smoothly instead of exploding; as D
+            // grows it recovers the exact Newton multiplier -viol / D. Replaces
+            // both the hard step clamp and the degeneracy skip.
+            const double eps = SHAKE_REG_EPS;
+            const double lambda = -viol * D / ((D * D) + (eps * eps));
+
 #if !NDEBUG
-                ++n_degenerate;
-                std::fprintf(stderr,
-                             "[SHAKE pos] constraint %d (ri=%d rj=%d) degenerate: "
-                             "G_sq=%.3e < tol=%.3e, viol=%.4e nm. "
-                             "Joint axis may be parallel to constraint bond. Skipping.\n",
-                             k,
-                             ri,
-                             rj,
-                             G_sq,
-                             SHAKE_DEGEN_TOL,
-                             viol);
-#endif
-                continue;
+            if ((D * D) < (eps * eps)) {
+                ++n_regularized;
             }
-
-            double step = -viol / G_sq;
-            if (std::abs(step) > SHAKE_MAX_STEP) {
-#if !NDEBUG
-                ++n_clamped;
-                std::fprintf(stderr,
-                             "[SHAKE pos] constraint %d (ri=%d rj=%d) step clamped: "
-                             "raw=%.4e -> max=%.4e. viol=%.4e nm. "
-                             "Consider increasing SHAKE_MAX_STEP.\n",
-                             k,
-                             ri,
-                             rj,
-                             step,
-                             SHAKE_MAX_STEP,
-                             viol);
 #endif
-                step = (step > 0.0) ? SHAKE_MAX_STEP : -SHAKE_MAX_STEP;
-            }
 
+            // Mass-weighted correction: dq_b = (1/M_b) g_b lambda.
             const int32_t* q_start_ptr = q_dof_start.data();
             for (const auto& ge : G) {
-                q[static_cast<std::size_t>(q_start_ptr[ge.body])] += step * ge.g;
+                const double Mb = M_eff[static_cast<std::size_t>(ge.body)];
+                if (Mb <= 0.0) {
+                    continue;
+                }
+                q[static_cast<std::size_t>(q_start_ptr[ge.body])] += (ge.g / Mb) * lambda;
             }
             forward_kinematics();
         }
 
         if (max_viol < tol) {
 #if !NDEBUG
-            if (it > 0) {
+            if (it > 0 && n_regularized > 0) {
                 std::fprintf(stderr,
-                             "[SHAKE pos] converged in %d/%d iters, max_viol=%.3e nm",
+                             "[SHAKE pos] converged in %d/%d iters, max_viol=%.3e nm, "
+                             "%d regularized steps\n",
                              it + 1,
                              max_iter,
-                             max_viol);
-                if (n_degenerate) {
-                    std::fprintf(stderr, ", %d degenerate", n_degenerate);
-                }
-                if (n_clamped) {
-                    std::fprintf(stderr, ", %d clamped", n_clamped);
-                }
-                std::fprintf(stderr, "\n");
+                             max_viol,
+                             n_regularized);
             }
 #endif
             return it + 1;
@@ -377,15 +369,12 @@ auto RigidBodySystem::enforce_constraints(int32_t max_iter, double tol) -> int32
     }
 
 #if !NDEBUG
-    // Compute final per-constraint violations for the warning.
     std::fprintf(stderr,
                  "[SHAKE pos] WARNING: did not converge in %d iters "
-                 "(tol=%.3e, degenerate=%d, clamped=%d). "
-                 "Per-constraint violations:\n",
+                 "(tol=%.3e, regularized=%d). Per-constraint violations:\n",
                  max_iter,
                  tol,
-                 n_degenerate,
-                 n_clamped);
+                 n_regularized);
     for (int32_t k = 0; k < n_constraints; ++k) {
         const double* pi = pos_world.data() + (3 * con_ri[k]);
         const double* pj = pos_world.data() + (3 * con_rj[k]);
@@ -414,10 +403,14 @@ auto RigidBodySystem::enforce_velocity_constraints(int32_t max_iter, double tol)
     struct ConData {
         int32_t ri, rj;
         double r_hat[3];
-        bool degenerate;
+        bool degenerate; // only for coincident atoms (r_hat undefined)
         std::vector<std::pair<int32_t, double>> G;
-        double G_sq;
+        double D; // G M^-1 G^T  (nm^2 / amu)
     };
+
+    // Diagonal joint-space mass metric (subtree mass per body, amu). Immutable
+    // across iterations and across the position/velocity solves.
+    const std::vector<double> M_eff = compute_M_diagonal();
 
     std::vector<ConData> cons(static_cast<std::size_t>(n_constraints));
     SparseJac Ji;
@@ -426,8 +419,7 @@ auto RigidBodySystem::enforce_velocity_constraints(int32_t max_iter, double tol)
     const int32_t* q_start_ptr = q_dof_start.data();
 
 #if !NDEBUG
-    int32_t n_degenerate = 0;
-    int32_t n_clamped = 0;
+    int32_t n_regularized = 0;
 #endif
 
     for (int32_t k = 0; k < n_constraints; ++k) {
@@ -440,9 +432,10 @@ auto RigidBodySystem::enforce_velocity_constraints(int32_t max_iter, double tol)
         double dr[3] = {pi[0] - pj[0], pi[1] - pj[1], pi[2] - pj[2]};
         const double dist = std::sqrt(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]);
         if (dist < 1.0e-15) {
-            c.degenerate = true;
+            c.degenerate = true; // bond direction undefined
             continue;
         }
+        c.degenerate = false;
 
         const double inv_d = 1.0 / dist;
         c.r_hat[0] = dr[0] * inv_d;
@@ -470,26 +463,18 @@ auto RigidBodySystem::enforce_velocity_constraints(int32_t max_iter, double tol)
             }
         }
 
-        c.G_sq = 0.0;
+        // D = G M^-1 G^T = sum_b g_b^2 / M_b. Mass-weighted denominator,
+        // replacing the unit-metric sum_b g_b^2.
+        c.D = 0.0;
         for (const auto& ge : c.G) {
-            c.G_sq += ge.second * ge.second;
+            const double Mb = M_eff[static_cast<std::size_t>(ge.first)];
+            if (Mb > 0.0) {
+                c.D += (ge.second * ge.second) / Mb;
+            }
         }
-        c.degenerate = (c.G_sq < SHAKE_DEGEN_TOL);
-
-#if !NDEBUG
-        if (c.degenerate) {
-            ++n_degenerate;
-            std::fprintf(stderr,
-                         "[RATTLE] constraint %d (ri=%d rj=%d) degenerate at setup: "
-                         "G_sq=%.3e < tol=%.3e\n",
-                         k,
-                         c.ri,
-                         c.rj,
-                         c.G_sq,
-                         SHAKE_DEGEN_TOL);
-        }
-#endif
     }
+
+    const double eps = SHAKE_REG_EPS;
 
     for (int32_t it = 0; it < max_iter; ++it) {
         double max_viol = 0.0;
@@ -513,21 +498,24 @@ auto RigidBodySystem::enforce_velocity_constraints(int32_t max_iter, double tol)
                 continue;
             }
 
-            double mu = vel_dot / c.G_sq;
-            if (std::abs(mu) > SHAKE_MAX_MU) {
-#if !NDEBUG
-                ++n_clamped;
-                std::fprintf(stderr,
-                             "[RATTLE] constraint %d mu clamped: raw=%.4e -> max=%.4e\n",
-                             k,
-                             mu,
-                             SHAKE_MAX_MU);
-#endif
-                mu = (mu > 0.0) ? SHAKE_MAX_MU : -SHAKE_MAX_MU;
-            }
+            // Damped-least-squares multiplier:
+            //   mu = vel_dot * D / (D^2 + eps^2)
+            // -> vel_dot / D when well-conditioned, -> 0 at the singularity.
+            const double mu = vel_dot * c.D / ((c.D * c.D) + (eps * eps));
 
+#if !NDEBUG
+            if ((c.D * c.D) < (eps * eps)) {
+                ++n_regularized;
+            }
+#endif
+
+            // Mass-weighted velocity correction: du_b = -(1/M_b) g_b mu.
             for (const auto& ge : c.G) {
-                u[static_cast<std::size_t>(q_start_ptr[ge.first])] -= mu * ge.second;
+                const double Mb = M_eff[static_cast<std::size_t>(ge.first)];
+                if (Mb <= 0.0) {
+                    continue;
+                }
+                u[static_cast<std::size_t>(q_start_ptr[ge.first])] -= (ge.second / Mb) * mu;
             }
             realize_velocity();
         }
@@ -539,14 +527,35 @@ auto RigidBodySystem::enforce_velocity_constraints(int32_t max_iter, double tol)
 
 #if !NDEBUG
     std::fprintf(stderr,
-                 "[RATTLE] WARNING: did not converge in %d iters "
-                 "(tol=%.3e, degenerate=%d, clamped=%d)\n",
+                 "[RATTLE] WARNING: did not converge in %d iters (tol=%.3e, regularized=%d)\n",
                  max_iter,
                  tol,
-                 n_degenerate,
-                 n_clamped);
+                 n_regularized);
 #endif
     return max_iter;
+}
+
+void RigidBodySystem::compute_atom_forces_openmm() {
+    const int32_t na = n_atoms;
+
+    // 1. Pack world Cartesian positions into OpenMM's container.
+    std::vector<OpenMM::Vec3> positions(static_cast<std::size_t>(na));
+    const double* pw = pos_world.data();
+    for (int32_t j = 0; j < na; ++j) {
+        positions[j] = OpenMM::Vec3(pw[3 * j + 0], pw[3 * j + 1], pw[3 * j + 2]);
+    }
+
+    // 2. Single OpenMM evaluation.
+    std::vector<OpenMM::Vec3> forces(na);
+    OpenMMContext::get().evaluateForcesFromPositionsCache(positions, forces);
+
+    // 3. Unpack back into the flat per-atom force array scatter_atom_forces() reads.
+    double* fa = F_atom_world.data();
+    for (int32_t j = 0; j < na; ++j) {
+        fa[3 * j + 0] = forces[j][0];
+        fa[3 * j + 1] = forces[j][1];
+        fa[3 * j + 2] = forces[j][2];
+    }
 }
 
 // ---- scatter_atom_forces ----------------------------------------------------
@@ -1129,6 +1138,7 @@ auto RigidBodySystem::velocity_verlet_step(double dt) -> double {
     enforce_velocity_constraints(SHAKE_MAX_ITER, SHAKE_TOL);
 #endif
 
+    compute_atom_forces_openmm();
     scatter_atom_forces();
     project_forces_to_generalized();
     realize_articulated_body_inertia();

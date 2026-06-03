@@ -1,158 +1,95 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "OpenMM.h"
 #include "Topology.hpp"
+#include "Vec3.h"
 
 class OpenMMContext {
-    //     public:
-    //     static auto initialize(const std::vector<std::vector<int>>& worlds,
-    //                            const SystemTopology& systemTopology,
-    //                            const ForceFieldParams& ffParams,
-    //                            const SimulationSettings& simSettings) -> bool;
+    public:
+    static auto get() -> OpenMMContext& {
+        static OpenMMContext omm;
+        return omm;
+    }
 
-    //     static auto get() -> OpenMMContext& {
-    //         static OpenMMContext omm;
-    //         return omm;
-    //     }
+    auto initialize(const SystemTopology& systemTopology) -> bool;
 
-    //     static void shutdown() {
-    //         OpenMMContext& omm = get();
+    void shutdown() {
+        integrator.reset();
+        context.reset();
+        system.reset();
+        initialized = false;
+    }
 
-    //         omm.integrator.reset();
-    //         omm.context.reset();
-    //         omm.system.reset();
-    //         omm.initialized = false;
-    //     }
+    void setVelocitiesToTemperature(double temperature, int seed) {
+        ensureInitialized();
+        context->setVelocitiesToTemperature(temperature, seed);
+    }
 
-    //     void setActiveForceGroup(int forceGroupIndex);
+    [[nodiscard]] auto getPotentialEnergy() const -> double {
+        ensureInitialized();
+        return potentialEnergy;
+    }
 
-    //     void setVelocitiesToTemperature(double temperature, int seed) {
-    //         ensureInitialized();
-    //         context->setVelocitiesToTemperature(temperature, seed);
-    //     }
+    [[nodiscard]] auto getKineticEnergy() const -> double {
+        ensureInitialized();
+        return kineticEnergy;
+    }
 
-    //     [[nodiscard]] auto getPotentialEnergy() const -> double {
-    //         ensureInitialized();
-    //         return potentialEnergy;
-    //     }
+    void evaluateForcesFromPositionsCache(const std::vector<OpenMM::Vec3>& positions,
+                                          std::vector<OpenMM::Vec3>& outForces) const;
 
-    //     [[nodiscard]] auto getKineticEnergy() const -> double {
-    //         ensureInitialized();
-    //         return kineticEnergy;
-    //     }
+    auto integrateTrajectory(int steps, double timeStepInPicoseconds) -> bool;
 
-    //     // [[nodiscard]] auto getPositions() const -> const std::vector<SimTK::Vec3>& {
-    //     //     ensureInitialized();
-    //     //     return simbodyAtomsPositionsCache;
-    //     // }
+    auto computePeriodicBoxVectors_Context(double a_length,
+                                           double b_length,
+                                           double c_length,
+                                           double alpha,
+                                           double beta,
+                                           double gamma)
+        -> std::tuple<OpenMM::Vec3, OpenMM::Vec3, OpenMM::Vec3>;
 
-    //     // [[nodiscard]] auto getVelocities() const -> const std::vector<SimTK::Vec3>& {
-    //     //     ensureInitialized();
-    //     //     return simbodyAtomsVelocitiesCache;
-    //     // }
+    private:
+    OpenMMContext() = default;
 
-    //     // [[nodiscard]] auto getPositionsCache() const -> const std::vector<OpenMM::Vec3>& {
-    //     //     ensureInitialized();
-    //     //     return ommAtomsPositionsCache;
-    //     // }
+    void ensureInitialized() const {
+        if (!initialized) {
+            throw std::runtime_error("OPENMM subsystem not initialized. Call OPENMM::initialize() before "
+                                     "using any other functions.");
+        }
+    }
 
-    //     // [[nodiscard]] auto getVelocitiesCache() const -> const std::vector<OpenMM::Vec3>& {
-    //     //     ensureInitialized();
-    //     //     return ommAtomsVelocitiesCache;
-    //     // }
+    [[nodiscard]] auto createNonbondedForce(const SystemTopology& systemTopology) -> OpenMM::NonbondedForce*;
+    [[nodiscard]] auto createGBSAOBCForce(const SystemTopology& systemTopology) -> OpenMM::GBSAOBCForce*;
+    [[nodiscard]] auto createCustomNonbondedForce(const SystemTopology& systemTopology)
+        -> OpenMM::CustomNonbondedForce*;
+    [[nodiscard]] auto createHarmonicBondForce(const SystemTopology& systemTopology)
+        -> OpenMM::HarmonicBondForce*;
+    [[nodiscard]] auto createHarmonicAngleForce(const SystemTopology& systemTopology)
+        -> OpenMM::HarmonicAngleForce*;
+    [[nodiscard]] auto createPeriodicTorsionForce(const SystemTopology& systemTopology)
+        -> OpenMM::PeriodicTorsionForce*;
+    [[nodiscard]] auto createImproperHarmonicTorsionForce(const SystemTopology& systemTopology)
+        -> OpenMM::CustomTorsionForce*;
+    [[nodiscard]] auto createCMAPTorsionForce(const SystemTopology& systemTopology)
+        -> OpenMM::CMAPTorsionForce*;
+    [[nodiscard]] auto createUreyBradleyForce(const SystemTopology& systemTopology)
+        -> OpenMM::HarmonicBondForce*;
 
-    //     void updatePositionsCache(const NonBondedMappings& nonBondedMappings,
-    //                               const std::vector<SimTK::Vec3>& inclAtomPos_G);
+    std::vector<std::vector<int>> atomMbxByWorld;
+    SystemTopology systemTopology;
 
-    //     void evaluateEnergiesFromPositionCache(double& newPotentialEnergy, double& newKineticEnergy);
+    std::unique_ptr<OpenMM::Context> context;
+    std::unique_ptr<OpenMM::System> system;
+    std::unique_ptr<OpenMM::Integrator> integrator;
 
-    //     void evaluateForcesFromPositionsCache(const NonBondedMappings& nonBondedMappings,
-    //                                           const SimTK::Vector_<SimTK::Vec3>& inclAtomStation_G,
-    //                                           SimTK::Vector_<SimTK::SpatialVec>& inclBodyForces_G) const;
+    std::size_t numAtoms = 0;
+    double potentialEnergy = 0, kineticEnergy = 0;
 
-    //     [[nodiscard]] auto evaluatePotentialEnergyFromPositionsCache() const -> double;
-
-    //     auto integrateTrajectory(int steps, double timeStepInPicoseconds) -> bool;
-    //     auto integrateTrajectory(std::vector<OpenMM::Vec3>& positions,
-    //                              int direction,
-    //                              std::vector<OpenMM::Vec3>& velocities,
-    //                              int steps,
-    //                              double timeStepInPicoseconds,
-    //                              double& potentialEnergy,
-    //                              double& kineticEnergy) -> bool;
-
-    //     auto computePeriodicBoxVectors_Context(double a_length,
-    //                                            double b_length,
-    //                                            double c_length,
-    //                                            double alpha,
-    //                                            double beta,
-    //                                            double gamma)
-    //         -> std::tuple<OpenMM::Vec3, OpenMM::Vec3, OpenMM::Vec3>;
-
-    //     private:
-    //     OpenMMContext() = default;
-
-    //     void ensureInitialized() const {
-    //         if (!initialized) {
-    //             throw std::runtime_error("OPENMM subsystem not initialized. Call OPENMM::initialize()
-    //             before "
-    //                                      "using any other functions.");
-    //         }
-    //     }
-
-    //     auto isSameRigidBody(int wIx, int src, int dst) -> bool {
-    //         const bool sameMbx = atomMbxByWorld[wIx][src] == atomMbxByWorld[wIx][dst];
-    //         const bool validRigidBodySize = numAtomsInRigidBodiesByWorld[wIx][atomMbxByWorld[wIx][src]] >
-    //         1; return sameMbx && validRigidBodySize;
-    //     }
-
-    //     [[nodiscard]] auto computeIntraRigidPairs(int wIx, int minBondedDistance)
-    //         -> std::vector<std::pair<int, int>>;
-
-    //     [[nodiscard]] auto createNonbondedForce(const std::vector<RoboAtom>& atoms,
-    //                                             const std::vector<Scaling14>& scaling14s,
-    //                                             const std::vector<Exclusion>& exclusions,
-    //                                             const ForceFieldParams& ffParams,
-    //                                             bool hasNBfix) -> OpenMM::NonbondedForce*;
-    //     [[nodiscard]] auto createGBSAOBCForce(const std::vector<RoboAtom>& atoms,
-    //                                           const ForceFieldParams& ffParams) -> OpenMM::GBSAOBCForce*;
-    //     [[nodiscard]] auto createCustomNonbondedForce(const std::vector<RoboAtom>& atoms,
-    //                                                   const std::vector<Scaling14>& scaling14s,
-    //                                                   const std::vector<Exclusion>& exclusions,
-    //                                                   const ForceFieldParams& ffParams,
-    //                                                   bool useSwitchingFunction,
-    //                                                   double switchingDistance) ->
-    //                                                   OpenMM::CustomNonbondedForce*;
-    //     [[nodiscard]] auto createHarmonicBondForce() -> OpenMM::HarmonicBondForce*;
-    //     [[nodiscard]] auto createHarmonicAngleForce() -> OpenMM::HarmonicAngleForce*;
-    //     [[nodiscard]] auto createPeriodicTorsionForce() -> OpenMM::PeriodicTorsionForce*;
-    //     [[nodiscard]] auto createImproperHarmonicTorsionForce() -> OpenMM::CustomTorsionForce*;
-    //     [[nodiscard]] auto createCMAPTorsionForce() -> OpenMM::CMAPTorsionForce*;
-    //     [[nodiscard]] auto createUreyBradleyForce() -> OpenMM::HarmonicBondForce*;
-
-    //     std::vector<std::vector<int>> atomMbxByWorld;
-    //     SystemTopology systemTopology;
-    //     ForceFieldParams ffParams;
-    //     SimulationSettings simSettings;
-
-    //     std::vector<std::unordered_map<int, int>> numAtomsInRigidBodiesByWorld;
-    //     int numWorlds = 0;
-
-    //     std::unique_ptr<OpenMM::Context> context;
-    //     std::unique_ptr<OpenMM::System> system;
-    //     std::unique_ptr<OpenMM::Integrator> integrator;
-
-    //     std::size_t numAtoms = 0;
-    //     std::vector<OpenMM::Vec3> ommAtomsPositionsCache;
-    //     // std::vector<OpenMM::Vec3> ommAtomsPositionsCacheOld;
-    //     // std::vector<OpenMM::Vec3> ommAtomsVelocitiesCache;
-    //     // std::vector<SimTK::Vec3> simbodyAtomsPositionsCache;
-    //     // std::vector<SimTK::Vec3> simbodyAtomsVelocitiesCache;
-    //     double potentialEnergy = 0, kineticEnergy = 0;
-
-    //     bool enforcePeriodicBox = false;
-    //     bool initialized = false;
+    bool enforcePeriodicBox = false;
+    bool initialized = false;
 };

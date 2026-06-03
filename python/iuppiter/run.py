@@ -32,4 +32,4 @@ rbs = context.assign_rigid_bodies((mask_phi | mask_psi).to_numpy())
 spec = context.build_rbs_spec(rbs)
 context.initialize_rbs(spec)
 
-print(rbs)
+# print(rbs)

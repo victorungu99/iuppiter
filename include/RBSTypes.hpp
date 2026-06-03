@@ -60,3 +60,11 @@ inline constexpr int32_t MAT6_STRIDE = 36;
 
 // Minimum alignment for all large allocations (bytes).
 inline constexpr std::size_t ALLOC_ALIGN = 64; // one cache line
+
+// Damped-least-squares floor for the SHAKE/RATTLE denominator D = G M^-1 G^T.
+// Units match D: nm^2 / amu (effective inverse mass along the constraint bond).
+// Only bites when D <~ eps, i.e. a near-singular constraint such as a ring
+// closure passing through a planar pseudorotation geometry. Raise it to shrink
+// the worst-case step (at the cost of a larger residual on singular
+// constraints); lower it if well-conditioned constraints converge slowly.
+inline constexpr double SHAKE_REG_EPS = 1.0e-6;

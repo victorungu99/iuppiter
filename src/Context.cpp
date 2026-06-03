@@ -1,9 +1,13 @@
 #include "Context.hpp"
 
+#include "OpenMMContext.hpp"
+
 auto Context::initialize(const SystemTopology& systemTopology) -> bool {
     // this->systemTopology = systemTopology;
 
     dcdWriter.initialize("trajectory.dcd", systemTopology.numAtoms, false);
+
+    OpenMMContext::get().initialize(systemTopology);
 
     return true;
 }
@@ -107,7 +111,7 @@ void Context::initializeRBS(const RBSSpec& spec) {
         //     std::printf("  q[%d] = %f\n", d, rbs_->q[d]);
         // }
 
-        rbs_->velocity_verlet_step(0.001);
+        rbs_->velocity_verlet_step(1);
 
         // std::printf("q after:\n");
         // for (int d = 0; d < rbs_->n_q; ++d) {
@@ -115,4 +119,7 @@ void Context::initializeRBS(const RBSSpec& spec) {
         // }
         dcdWriter.append(rbs_->pos_world);
     }
+
+
+    OpenMMContext::get().shutdown();
 }

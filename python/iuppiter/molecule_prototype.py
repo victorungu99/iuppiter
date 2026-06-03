@@ -751,11 +751,11 @@ class MoleculePrototype:
                     candidate = pmd.Dihedral(grandparent, parent, child, gchild)
                     dtype: DihedralType = self.dihedral_classifier.classify(candidate)
 
-                    if dtype is DihedralType.PROTEIN_RING_DIHEDRAL:
+                    if dtype == DihedralType.PROTEIN_RING_DIHEDRAL:
                         is_known_ring_closing = True
                         best_type = dtype
                         break
-                    if dtype is not DihedralType.UNKNOWN:
+                    if dtype != DihedralType.UNKNOWN:
                         best_type = dtype
                 if is_known_ring_closing:
                     break
@@ -790,7 +790,7 @@ class MoleculePrototype:
         if residual_cycles:
             logger.warning(
                 "%d residual cycle(s) remain after standardised ring-closing "
-                "removal.  Applying is_rigid_bond fallback for: %s",
+                "removal.  Applying is_rigid_bond() fallback for cycle: %s",
                 len(residual_cycles),
                 [[self._atom_label(n) for n in c] for c in residual_cycles],
             )
